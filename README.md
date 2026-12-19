@@ -8,7 +8,7 @@ ClipPocket lets you save YouTube Shorts and TikTok clips on your Samsung phone. 
 
 ClipPocket requires Android 7.0 or later and supports both 32-bit and 64-bit ARM phones. You can check your Android version in **Settings → About phone → Software information**.
 
-Open **My Files → Downloads**, tap **ClipPocket.apk**, then choose **Install**. If Android asks, allow installs from My Files only if you trust the APK.
+Open **My Files → Downloads**, tap **ClipPocket.apk**, then choose **Install**. If Android asks, allow installs from My Files.
 
 ## Save a clip
 
