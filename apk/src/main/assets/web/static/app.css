@@ -32,8 +32,9 @@ svg { display: block; flex: none; }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
 
 .shell {
-  width: min(100%, 476px);
-  margin-inline: auto;
+  max-width: 476px;
+  margin: 0 auto;
+  padding: 22px 13px 28px;
   padding: max(22px, env(safe-area-inset-top)) var(--gutter) max(28px, env(safe-area-inset-bottom));
 }
 
@@ -208,6 +209,7 @@ fieldset { margin: 18px 0 0; padding: 0; border: 0; min-inline-size: 0; }
   height: 26px;
   margin: 0;
   padding: 3px;
+  -webkit-appearance: none;
   appearance: none;
   border: 1px solid #7c8798;
   border-radius: 16px;
@@ -290,6 +292,20 @@ dialog {
 dialog::backdrop { background: #111a2b64; }
 dialog h2 { margin: 0; letter-spacing: -.04em; }
 dialog p { line-height: 1.5; }
+
+/* Older WebViews lack clamp(), and foldable cover screens can be narrow. */
+@supports not (width: clamp(1px, 2vw, 3px)) {
+  .intro { margin: 30px 0 29px; }
+  .intro h1 { font-size: 38px; }
+  .format-tile { padding: 10px; }
+  .format-tile svg { width: 24px; height: 24px; margin-right: 8px; }
+}
+
+@media (max-width: 319px) {
+  .topbar { flex-wrap: wrap; }
+  .format-options { grid-template-columns: 1fr; }
+  .intro h1 { font-size: 11vw; }
+}
 
 @media (hover: hover) {
   .install-button:hover { background: #ffffff8c; }

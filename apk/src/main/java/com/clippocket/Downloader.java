@@ -3,23 +3,26 @@ package com.clippocket;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
+import android.media.MediaScannerConnection;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
 import com.yausername.ffmpeg.FFmpeg;
 import com.yausername.youtubedl_android.YoutubeDL;
 import com.yausername.youtubedl_android.YoutubeDLRequest;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -37,9 +40,9 @@ final class Downloader implements AutoCloseable {
     private static final Pattern YOUTUBE_ID = Pattern.compile("[A-Za-z0-9_-]{11}");
     private static final Pattern TIKTOK_VIDEO = Pattern.compile("/(?:@[A-Za-z0-9_.-]{1,64}|share)/video/[0-9]{8,24}");
     private static final Pattern TIKTOK_SHORT = Pattern.compile("(?:/t)?/[A-Za-z0-9_]{3,32}");
-    private static final Set<String> TIKTOK_HOSTS = Set.of("tiktok.com", "www.tiktok.com", "m.tiktok.com");
-    private static final Set<String> TIKTOK_SHARE_HOSTS = Set.of("vm.tiktok.com", "vt.tiktok.com");
-    private static final Set<String> YOUTUBE_HOSTS = Set.of("youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be");
+    private static final List<String> TIKTOK_HOSTS = Arrays.asList("tiktok.com", "www.tiktok.com", "m.tiktok.com");
+    private static final List<String> TIKTOK_SHARE_HOSTS = Arrays.asList("vm.tiktok.com", "vt.tiktok.com");
+    private static final List<String> YOUTUBE_HOSTS = Arrays.asList("youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be");
     private static final ExecutorService JOBS = Executors.newSingleThreadExecutor();
     private static final ScheduledExecutorService TIMER = Executors.newSingleThreadScheduledExecutor();
     private static final AtomicBoolean BUSY = new AtomicBoolean();
@@ -82,14 +85,15 @@ final class Downloader implements AutoCloseable {
             if (closed) return;
             init(context);
             URI video = source.getHost().equals("www.youtube.com") ? source : resolveTikTokLink(source);
-            directory = Files.createTempDirectory(context.getCacheDir().toPath(), "clip-").toFile();
             String id = UUID.randomUUID().toString();
+            File work = new File(context.getCacheDir(), "clip-" + id);
+            if (!work.mkdir()) throw new IOException("Could not create temporary storage for this clip.");
+            directory = work;
             activeProcess = id;
-            File work = directory;
             var timedOut = new AtomicBoolean();
             var tooLarge = new AtomicBoolean();
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(JOB_TIMEOUT_SECONDS);
-            var watchdog = TIMER.scheduleAtFixedRate(() -> {
+            var watchdog = TIMER.scheduleWithFixedDelay(() -> {
                 if (totalSize(work) > 3 * MAX_FILE_SIZE) tooLarge.set(true);
                 if (System.nanoTime() >= deadline) timedOut.set(true);
                 if (closed || tooLarge.get() || timedOut.get()) YoutubeDL.getInstance().destroyProcessById(id);
@@ -144,7 +148,7 @@ final class Downloader implements AutoCloseable {
         request.addOption("--match-filters", "!is_live & duration <= 300");
         request.addOption("--max-filesize", "64M");
         request.addOption("--output", new File(directory, "media.%(ext)s").toString());
-        request.addCommands(List.of("--print-to-file", "after_move:%(title)j", new File(directory, "title.json").toString()));
+        request.addCommands(Arrays.asList("--print-to-file", "after_move:%(title)j", new File(directory, "title.json").toString()));
         if (format.equals("mp3")) {
             request.addOption("--format", "bestaudio/best");
             request.addOption("--extract-audio");
@@ -164,7 +168,7 @@ final class Downloader implements AutoCloseable {
             URI parsed = URI.create(raw.trim());
             String host = parsed.getHost();
             String scheme = parsed.getScheme();
-            if (host == null || scheme == null || !Set.of("http", "https").contains(scheme.toLowerCase(Locale.ROOT))
+            if (host == null || scheme == null || !Arrays.asList("http", "https").contains(scheme.toLowerCase(Locale.ROOT))
                     || parsed.getPort() != -1 || parsed.getUserInfo() != null) throw new IOException(LINK_ERROR);
             host = host.toLowerCase(Locale.ROOT);
             String path = parsed.getRawPath().replaceFirst("/$", "");
@@ -204,7 +208,7 @@ final class Downloader implements AutoCloseable {
                 connection.setReadTimeout(9000);
                 int code = connection.getResponseCode();
                 String location = connection.getHeaderField("Location");
-                if (location == null || !Set.of(301, 302, 303, 307, 308).contains(code)) break;
+                if (location == null || !Arrays.asList(301, 302, 303, 307, 308).contains(code)) break;
                 target = normalize(target.resolve(location).toString());
             } catch (IOException | IllegalArgumentException error) {
                 break;
@@ -216,6 +220,10 @@ final class Downloader implements AutoCloseable {
     }
 
     private void save(File media, String format, String name) throws IOException {
+        if (Build.VERSION.SDK_INT < 29) {
+            saveLegacy(media, name);
+            return;
+        }
         ContentResolver resolver = context.getContentResolver();
         ContentValues values = new ContentValues();
         values.put(MediaStore.Downloads.DISPLAY_NAME, name);
@@ -229,7 +237,7 @@ final class Downloader implements AutoCloseable {
             if (saved == null) throw new IOException("Android could not create the file in Downloads.");
             try (OutputStream out = resolver.openOutputStream(saved)) {
                 if (out == null) throw new IOException("Android could not open the file in Downloads.");
-                Files.copy(media.toPath(), out);
+                copy(media, out);
             }
             values.clear();
             values.put(MediaStore.Downloads.IS_PENDING, 0);
@@ -242,12 +250,42 @@ final class Downloader implements AutoCloseable {
         }
     }
 
+    private static void copy(File media, OutputStream out) throws IOException {
+        try (FileInputStream input = new FileInputStream(media)) {
+            byte[] buffer = new byte[32768];
+            int count;
+            while ((count = input.read(buffer)) != -1) out.write(buffer, 0, count);
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void saveLegacy(File media, String name) throws IOException {
+        File downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+        if (!downloads.isDirectory() && !downloads.mkdirs()) throw new IOException("Downloads is unavailable.");
+        int extension = name.lastIndexOf('.');
+        File destination = new File(downloads, name);
+        for (int i = 1; !destination.createNewFile(); i++) {
+            destination = new File(downloads, name.substring(0, extension) + " (" + i + ")" + name.substring(extension));
+        }
+        try (OutputStream out = new FileOutputStream(destination)) {
+            copy(media, out);
+        } catch (IOException error) {
+            destination.delete();
+            throw new IOException("Could not save your clip. Check available storage.", error);
+        }
+        MediaScannerConnection.scanFile(context, new String[]{destination.getAbsolutePath()}, null, null);
+    }
+
     private static String filename(File directory, String format) {
         String title = "";
         try {
             File metadata = new File(directory, "title.json");
             if (metadata.length() <= 16384) {
-                Object parsed = new JSONTokener(new String(Files.readAllBytes(metadata.toPath()), StandardCharsets.UTF_8)).nextValue();
+                byte[] bytes = new byte[(int) metadata.length()];
+                try (java.io.DataInputStream input = new java.io.DataInputStream(new FileInputStream(metadata))) {
+                    input.readFully(bytes);
+                }
+                Object parsed = new JSONTokener(new String(bytes, StandardCharsets.UTF_8)).nextValue();
                 if (parsed instanceof String) title = ((String) parsed).replaceAll("[\\p{C}/\\\\:*?\"<>|]", "-").trim();
             }
         } catch (Exception ignored) {

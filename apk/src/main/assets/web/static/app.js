@@ -22,7 +22,7 @@ let priorSuccess = '';
 function readPreference(key) {
   try {
     return localStorage.getItem(key);
-  } catch {
+  } catch (error) {
     return null;
   }
 }
@@ -30,7 +30,7 @@ function readPreference(key) {
 function writePreference(key, value) {
   try {
     localStorage.setItem(key, value);
-  } catch {
+  } catch (error) {
     // Preferences still apply for the current session.
   }
 }
@@ -55,19 +55,19 @@ function clearStatus() {
 
 function cleanSharedLink(text) {
   const value = text.trim();
-  const link = value.match(/https?:\/\/[^\s<>"“”]+/i)?.[0] ?? value;
+  const link = (value.match(/https?:\/\/[^\s<>"“”]+/i) || [value])[0];
   return link.replace(/[),.;!?\]}]+$/, '');
 }
 
 function supportedSharedLink(text) {
   if (typeof text !== 'string' || text.length > 4096) return '';
-  const links = text.match(/https?:\/\/[^\s<>"“”]+/gi) ?? [];
+  const links = text.match(/https?:\/\/[^\s<>"“”]+/gi) || [];
   try {
     for (const link of links) {
       const url = cleanSharedLink(link);
       if (window.ClipPocketAndroid.supports(url)) return url;
     }
-  } catch {
+  } catch (error) {
     // The current Android bridge must recognize a URL before it can auto-download.
   }
   return '';
@@ -99,7 +99,7 @@ window.clipPocketReceiveShare = (text) => {
 };
 
 window.clipPocketNativeResult = (kind, message) => {
-  if (!Object.hasOwn(downloadMessages, kind)) return;
+  if (!Object.prototype.hasOwnProperty.call(downloadMessages, kind)) return;
   const result = typeof message === 'string' && message.trim() ? message : downloadMessages[kind];
   const working = kind === 'working';
   setBusy(working);
@@ -117,7 +117,7 @@ window.clipPocketNativeResult = (kind, message) => {
 
 urlInput.addEventListener('input', clearStatus);
 urlInput.addEventListener('paste', (event) => {
-  const value = event.clipboardData?.getData('text');
+  const value = event.clipboardData && event.clipboardData.getData('text');
   if (!value || urlInput.selectionStart !== 0 || urlInput.selectionEnd !== urlInput.value.length) return;
   event.preventDefault();
   urlInput.value = cleanSharedLink(value);
@@ -133,7 +133,7 @@ paste.addEventListener('click', () => {
       return;
     }
     showStatus('Your clipboard is empty. Copy a video link first.', 'notice');
-  } catch {
+  } catch (error) {
     showStatus('Touch and hold the video link field, then choose Paste.', 'notice');
     urlInput.focus();
   }
@@ -154,7 +154,7 @@ function startDownload(url, precedingSuccess = '') {
   window.clipPocketNativeResult('working', '');
   try {
     window.ClipPocketAndroid.download(url, format);
-  } catch {
+  } catch (error) {
     window.clipPocketNativeResult('error', 'ClipPocket could not start the download. Try reopening the app.');
   }
 }
